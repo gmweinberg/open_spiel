@@ -16,6 +16,7 @@
 
 #include <array>
 #include <memory>
+#include <numeric>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -64,7 +65,9 @@ const GameType kGameType{/*short_name=*/"checkers",
                          /*parameter_specification=*/
                          {{"egocentric", GameParameter(kDefaultEgocentric)},
                           {"rows", GameParameter(kDefaultRows)},
-                          {"columns", GameParameter(kDefaultColumns)}}};
+                          {"columns", GameParameter(kDefaultColumns)},
+								{"three_move_ballot", GameParameter(kDefaultThreeMoveBallot)}}
+};
 
 std::shared_ptr<const Game> Factory(const GameParameters& params) {
   return std::shared_ptr<const Game>(new CheckersGame(params));
@@ -215,6 +218,14 @@ CheckersState::CheckersState(std::shared_ptr<const Game> game, int rows,
   }
 }
 
+Player CheckersState::CurrentPlayer() const {
+	if (IsTerminal()) return kTerminalPlayerId;
+  if (ParentGame()->Is3MoveBallot() && move_number_ == 0 && !set_custom_) {
+    return kChancePlayerId;
+  }
+  return current_player_;
+}
+
 CellState CheckersState::CrownStateIfLastRowReached(int row, CellState state) {
   if (row == 0 && state == CellState::kWhite) {
     return CellState::kWhiteKing;
@@ -240,6 +251,7 @@ void CheckersState::SetCustomBoard(const std::string& board_string) {
       SetBoard(row, column, state);
     }
   }
+	set_custom_ = true;
 }
 
 CheckersAction CheckersState::SpielActionToCheckersAction(Action action) const {
@@ -256,6 +268,12 @@ Action CheckersState::CheckersActionToSpielAction(CheckersAction move) const {
 }
 
 void CheckersState::DoApplyAction(Action action) {
+	if (IsChanceNode()) {
+		SPIEL_CHECK_TRUE(ParentGame()->Is3MoveBallot());
+		std::string start_position = ParentGame()->ThreeMoveBallotLookup(action);
+		SetCustomBoard(start_position);
+		return;
+	}
   CheckersAction checkers_action = SpielActionToCheckersAction(action);
   SPIEL_CHECK_TRUE(InBounds(checkers_action.row, checkers_action.column));
 
@@ -332,6 +350,9 @@ void CheckersState::DoApplyAction(Action action) {
 std::string CheckersState::ActionToString(Player player,
                                           Action action_id) const {
   CheckersAction checkers_action = SpielActionToCheckersAction(action_id);
+	if (player == kChancePlayerId) {
+    return absl::StrCat("ballot_", action_id);
+  }
   const int end_row =
       checkers_action.row + kDirRowOffsets[checkers_action.direction] *
                                 (checkers_action.move_type + 1);
@@ -347,6 +368,13 @@ std::string CheckersState::ActionToString(Player player,
 }
 
 std::vector<Action> CheckersState::LegalActions() const {
+  if (ParentGame()->Is3MoveBallot() &&
+      move_number_ == 0 && !set_custom_) {
+    std::vector<Action> actions(ParentGame()->MaxChanceOutcomes());
+    std::iota(actions.begin(), actions.end(), 0);
+    return actions;
+  }
+
   if (moves_without_capture_ >= kMaxMovesWithoutCapture) {
     return {};
   }
@@ -510,7 +538,7 @@ void CheckersState::ObservationTensor(Player player,
   SPIEL_CHECK_GE(player, 0);
   SPIEL_CHECK_LT(player, num_players_);
 
-  TensorView<3> view(values, {kCellStates, rows_, columns_}, true);
+  TensorView<3> view(values, {kCellStates + 1, rows_, columns_}, true);
 
   const auto& game = down_cast<const CheckersGame&>(*game_);
 
@@ -523,12 +551,19 @@ void CheckersState::ObservationTensor(Player player,
 
   // Which players corresponds to X and Y depends on whether egocentric is set
   // in the game. If true: X is the observing player, Y is the opponent.
-  // If false: X is player 0, Y is the observing player.
+  // If false: X is player 0, Y is player 1.
+
+  // Use the same egocentric logic for the player on the move plane
+  const float to_move =
+      game.egocentric()
+          ? static_cast<float>(current_player_ == player)
+          : static_cast<float>(current_player_ == 1);
   for (int row = 0; row < rows_; row++) {
     for (int column = 0; column < columns_; column++) {
       int plane = ObservationPlane(BoardAt(row, column), player,
                                    game.egocentric());
       view[{plane, row, column}] = 1.0;
+      view[{kCellStates, row, column}] = to_move;
     }
   }
 }
@@ -573,15 +608,39 @@ void CheckersState::UndoAction(Player player, Action action) {
   history_.pop_back();
 }
 
+ActionsAndProbs CheckersState::ChanceOutcomes() const {
+  SPIEL_CHECK_TRUE(IsChanceNode());
+	const int n = ParentGame()->MaxChanceOutcomes();
+  ActionsAndProbs outcomes;
+  for (Action a = 0; a < n; ++a) {
+    outcomes.emplace_back(a, 1.0 / n);
+  }
+  return outcomes;
+}
+
 CheckersGame::CheckersGame(const GameParameters& params)
     : Game(kGameType, params),
       egocentric_(ParameterValue<bool>("egocentric")),
       rows_(ParameterValue<int>("rows")),
-      columns_(ParameterValue<int>("columns")) {}
+      columns_(ParameterValue<int>("columns")),
+			three_move_ballot_(ParameterValue<bool>("three_move_ballot")) {
+				if (three_move_ballot_){
+					SPIEL_CHECK_EQ(rows_, 8);
+					SPIEL_CHECK_EQ(columns_, 8);
+					initial_positions_ = ThreeMoveBallotStartingPositions();
+				}
+			}
 
 int CheckersGame::NumDistinctActions() const {
   return rows_ * columns_ * kNumDirections * kNumMoveType;
 }
+
+int CheckersGame::MaxChanceOutcomes() const {
+	if (three_move_ballot_) {
+		return initial_positions_.size();
+	}
+  return 0;
+}	
 
 }  // namespace checkers
 }  // namespace open_spiel

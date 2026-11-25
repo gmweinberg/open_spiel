@@ -58,10 +58,13 @@ constexpr bool kDefaultEgocentric = false;
 constexpr int kNumPlayers = 2;
 constexpr int kDefaultRows = 8;
 constexpr int kDefaultColumns = 8;
+constexpr bool kDefaultThreeMoveBallot = false;
 constexpr int kMaxMovesWithoutCapture = 40;
 // Empty, White, WhiteKing, Black and BlackKing.
 constexpr int kCellStates = 5;
 constexpr int kNoMultipleJumpsPossible = -1;
+
+std::vector<std::string> ThreeMoveBallotStartingPositions();
 
 // State of a cell.
 enum class CellState {
@@ -112,14 +115,14 @@ struct TurnHistoryInfo {
         player_piece_type(_player_piece_type) {}
 };
 
+class CheckersGame;
+
 // State of an in-play game.
 class CheckersState : public State {
  public:
   explicit CheckersState(std::shared_ptr<const Game> game, int rows,
                          int columns);
-  Player CurrentPlayer() const override {
-    return IsTerminal() ? kTerminalPlayerId : current_player_;
-  }
+	Player CurrentPlayer() const override;
   std::string ActionToString(Player player, Action action_id) const override;
   std::string ToString() const override;
   bool IsTerminal() const override;
@@ -132,6 +135,7 @@ class CheckersState : public State {
     return std::unique_ptr<State>(new CheckersState(*this));
   }
   void UndoAction(Player player, Action action) override;
+	ActionsAndProbs ChanceOutcomes() const override;
   bool InBounds(int row, int column) const;
   void SetCustomBoard(const std::string& board_string);
   CellState CrownStateIfLastRowReached(int row, CellState state);
@@ -142,6 +146,9 @@ class CheckersState : public State {
   }
   CellState BoardAt(int row, int column) const {
     return board_[row * columns_ + column];
+  }
+	const CheckersGame* ParentGame() const {
+    return down_cast<const CheckersGame*>(GetGame().get());
   }
   std::vector<Action> LegalActions() const override;
   int ObservationPlane(CellState state, Player player, bool egocentric) const;
@@ -161,6 +168,7 @@ class CheckersState : public State {
   int rows_;
   int columns_;
   int moves_without_capture_;
+	bool set_custom_ = false;
   std::vector<CellState> board_;
   std::vector<TurnHistoryInfo> turn_history_info_;  // Info needed for Undo.
 };
@@ -174,24 +182,40 @@ class CheckersGame : public Game {
     return absl::make_unique<CheckersState>(shared_from_this(), rows_,
                                             columns_);
   }
+	std::unique_ptr<State> NewInitialState(
+    const std::string& position) const override {
+    auto state = NewInitialState();
+    down_cast<CheckersState*>(state.get())->SetCustomBoard(position);
+    return state;
+  }
   int NumPlayers() const override { return kNumPlayers; }
   double MinUtility() const override { return -1; }
   absl::optional<double> UtilitySum() const override { return 0; }
   double MaxUtility() const override { return 1; }
   std::vector<int> ObservationTensorShape() const override {
-    return {kCellStates, rows_, columns_};
+    return {kCellStates + 1, rows_, columns_};
   }
   // There is arbitrarily chosen number to ensure the game is finite.
   int MaxGameLength() const override { return 1000; }
+	int MaxChanceOutcomes() const override;  // for three_move_ballot
 
   bool egocentric() const { return egocentric_; }
   int rows() const { return rows_; }
   int columns() const { return columns_; }
+	bool Is3MoveBallot() const { return three_move_ballot_; }
+	std::string ThreeMoveBallotLookup(int index) const {
+    SPIEL_CHECK_GE(index, 0);
+    SPIEL_CHECK_LT(index, initial_positions_.size());
+    return initial_positions_[index];
+  }
+
 
  private:
   const bool egocentric_;
   const int rows_;
   const int columns_;
+	const bool three_move_ballot_;
+	std::vector<std::string> initial_positions_;
 };
 
 std::ostream& operator<<(std::ostream& stream, const CellState& state);
