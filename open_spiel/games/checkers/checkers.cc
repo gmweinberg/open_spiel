@@ -236,6 +236,22 @@ CellState CheckersState::CrownStateIfLastRowReached(int row, CellState state) {
   return state;
 }
 
+std::string CheckersState::ToCustomBoard() const {
+  std::string result;
+  result.reserve(1 + rows_ * columns_);
+	if (ParentGame()->Is3MoveBallot() && move_number_ == 0 && !set_custom_) {
+		result.push_back('2'); // indicate chance node
+	} else {
+		result.push_back('0' + current_player_);
+	}
+
+	for (CellState cell : board_) {
+    result += StateToString(cell);
+  }
+
+  return result;
+}
+
 void CheckersState::SetCustomBoard(const std::string& board_string) {
   SPIEL_CHECK_EQ(rows_ * columns_, board_string.length() - 1);
   current_player_ = board_string[0] - '0';
@@ -365,6 +381,15 @@ std::string CheckersState::ActionToString(Player player,
       ColumnLabel(end_column), RowLabel(rows_, end_row));
 
   return action_string;
+}
+
+Action CheckersState::StringToAction(const std::string& move) const {
+  for (Action action : LegalActions()) {
+    if (ActionToString(CurrentPlayer(), action) == move) {
+      return action;
+    }
+  }
+  return kInvalidAction;
 }
 
 std::vector<Action> CheckersState::LegalActions() const {

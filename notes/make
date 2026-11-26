@@ -1,4 +1,7 @@
 # call from top open_spiel
+cmake -S open_spiel -B build -DBUILD_WITH_LIBTORCH=ON
+
+# call from top open_spiel
 cmake --build build --target alpha_zero_torch_game_example -j$(nproc)
 
 cmake --build build --target crazyhouse_pretrain -j$(nproc)

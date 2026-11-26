@@ -3,6 +3,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/flags/flag.h"
@@ -21,8 +22,42 @@ ABSL_FLAG(double, uct_c, 2.0, "PUCT exploration constant");
 
 namespace az = open_spiel::algorithms::torch_az;
 
+class MixedEvaluator : public open_spiel::algorithms::Evaluator {
+ public:
+  MixedEvaluator(
+      std::shared_ptr<open_spiel::algorithms::Evaluator> base,
+      double epsilon)
+      : base_(std::move(base)), epsilon_(epsilon) {}
+
+  std::vector<double> Evaluate(
+      const open_spiel::State& state) override {
+    return base_->Evaluate(state);
+  }
+
+  open_spiel::ActionsAndProbs Prior(
+      const open_spiel::State& state) override {
+    auto policy = base_->Prior(state);
+
+    if (policy.empty()) return policy;
+
+    const double uniform = epsilon_ / policy.size();
+
+    for (auto& [action, probability] : policy) {
+      probability =
+          (1.0 - epsilon_) * probability + uniform;
+    }
+
+    return policy;
+  }
+
+ private:
+  std::shared_ptr<open_spiel::algorithms::Evaluator> base_;
+  double epsilon_;
+};
+
 int main(int argc, char** argv) {
   absl::ParseCommandLine(argc, argv);
+	bool show_child_visits = false;
 
   auto game = open_spiel::LoadGame(absl::GetFlag(FLAGS_game));
 
@@ -41,8 +76,11 @@ int main(int argc, char** argv) {
       /*cache_size=*/16384,
       /*cache_shards=*/1);
 
+	auto mixed_evaluator =
+    std::make_shared<MixedEvaluator>(evaluator, 0.1);
+
   open_spiel::algorithms::MCTSBot bot(
-      *game, evaluator,
+      *game, mixed_evaluator,
       absl::GetFlag(FLAGS_uct_c),
       absl::GetFlag(FLAGS_max_simulations),
       /*max_memory_mb=*/1024,
@@ -56,7 +94,8 @@ int main(int argc, char** argv) {
 	std::string fen;
 
 	while (std::getline(std::cin, fen)) {
-			auto state = game->NewInitialState(fen);
+		  auto state = fen.empty() ? game->NewInitialState()
+          : game->NewInitialState(fen);
 
 			if (state->IsTerminal() || state->IsChanceNode()) {
 					std::cout << "{\"error\":\"invalid position\"}"
@@ -66,26 +105,90 @@ int main(int argc, char** argv) {
 
 			auto raw = evaluator->Evaluate(*state);
 			auto root = bot.MCTSearch(*state);
+			int visited_children = 0;
+				int total_child_visits = 0;
+				int max_child_visits = 0;
+
+				for (const auto& child : root->children) {
+					if (child.explore_count > 0) {
+						++visited_children;
+					}
+					total_child_visits += child.explore_count;
+					max_child_visits =
+							std::max(max_child_visits, child.explore_count);
+				}
+
 			const auto& best = root->BestChild();
 
 			// Return the evaluations and selected action.
 
-    double search_value =
-        best.explore_count
-            ? best.total_reward / best.explore_count
-            : 0.0;
+			double search_value =
+					best.explore_count
+							? best.total_reward / best.explore_count
+							: 0.0;
 
     // Crazyhouse player 1 is White.
     if (state->CurrentPlayer() == 0) {
       search_value = -search_value;
     }
 
+		std::vector<const open_spiel::algorithms::SearchNode*> children;
+
+    if (show_child_visits) {
+			for (const auto& child : root->children) {
+				children.push_back(&child);
+			}
+
+			std::sort(children.begin(), children.end(),
+								[](const auto* a, const auto* b) {
+									return a->explore_count > b->explore_count;
+								});
+    }
+
+
+
     std::cout
         << "{\"action\":" << best.action
         << ",\"raw_value\":" << raw[1]
         << ",\"search_value\":" << search_value
-        << ",\"visits\":" << best.explore_count
-        << "}" << std::endl;
+        << ",\"visits\":" << best.explore_count;
+		if (!show_child_visits) {
+			std::cout  << "}" << std::endl;
+		}
+
+		if (show_child_visits) {
+
+      std::cout << ",\"children\":[";
+
+			bool first = true;
+
+			for (const auto* child : children) {
+				if (!first) std::cout << ",";
+				first = false;
+
+				double q = child->explore_count
+						? child->total_reward / child->explore_count
+						: 0.0;
+
+				std::cout
+						<< "{\"action\":" << child->action
+						<< ",\"prior\":" << child->prior
+						<< ",\"visits\":" << child->explore_count
+						<< ",\"q\":" << q
+						<< "}";
+				}
+
+				std::cout << "]}" << std::endl;
+		}
   }
 }
 
+void MixUniform(open_spiel::ActionsAndProbs& policy,
+                double epsilon) {
+  const double uniform = 1.0 / policy.size();
+
+  for (auto& [action, probability] : policy) {
+    probability = (1.0 - epsilon) * probability
+                  + epsilon * uniform;
+  }
+}

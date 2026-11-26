@@ -136,6 +136,7 @@ class CheckersState : public State {
   }
   void UndoAction(Player player, Action action) override;
 	ActionsAndProbs ChanceOutcomes() const override;
+  std::string ToCustomBoard() const;
   bool InBounds(int row, int column) const;
   void SetCustomBoard(const std::string& board_string);
   CellState CrownStateIfLastRowReached(int row, CellState state);
@@ -151,6 +152,7 @@ class CheckersState : public State {
     return down_cast<const CheckersGame*>(GetGame().get());
   }
   std::vector<Action> LegalActions() const override;
+	Action StringToAction(const std::string& move) const;
   int ObservationPlane(CellState state, Player player, bool egocentric) const;
   int GetRow() const { return rows_; }
   int GetCollumn() const { return columns_; }
@@ -198,6 +200,7 @@ class CheckersGame : public Game {
   // There is arbitrarily chosen number to ensure the game is finite.
   int MaxGameLength() const override { return 1000; }
 	int MaxChanceOutcomes() const override;  // for three_move_ballot
+	Action StringToAction(const std::string& move) const;
 
   bool egocentric() const { return egocentric_; }
   int rows() const { return rows_; }

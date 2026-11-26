@@ -45,7 +45,9 @@ ABSL_FLAG(int, max_simulations, 10000, "How many simulations to run.");
 ABSL_FLAG(int, num_games, 1, "How many games to play.");
 ABSL_FLAG(int, max_memory_mb, 1000,
           "The maximum memory used before cutting the search short.");
+// use  aCheckpoint 2 to play two checkpoints against each other.
 ABSL_FLAG(int, az_checkpoint, -1, "Checkpoint of AZ model.");
+ABSL_FLAG(int, az_checkpoint2, -2, "Checkpoint of AZ model for player 2.");
 ABSL_FLAG(int, az_batch_size, 1, "Batch size of AZ inference.");
 ABSL_FLAG(int, az_threads, 1, "Number of threads to run for AZ inference.");
 ABSL_FLAG(int, az_cache_size, 16384, "Cache size of AZ algorithm.");
@@ -171,6 +173,7 @@ PlayGame(const open_spiel::Game &game,
   return {state->Returns(), history};
 }
 
+
 int main(int argc, char **argv) {
   std::vector<char *> positional_args = absl::ParseCommandLine(argc, argv);
   std::mt19937 rng(Seed());  // Random number generator.
@@ -195,27 +198,42 @@ int main(int argc, char **argv) {
       absl::GetFlag(FLAGS_player2) != "az")
     open_spiel::SpielFatalError("One of the players must be AlphaZero.");
 
-  open_spiel::algorithms::torch_az::DeviceManager device_manager;
-  device_manager.AddDevice(open_spiel::algorithms::torch_az::VPNetModel(
-      *game, absl::GetFlag(FLAGS_az_path), absl::GetFlag(FLAGS_az_graph_def),
-      "/cpu:0"));
-  device_manager.Get(0, 0)->LoadCheckpoint(absl::GetFlag(FLAGS_az_checkpoint));
-  auto az_evaluator =
-      std::make_shared<open_spiel::algorithms::torch_az::VPNetEvaluator>(
-          /*device_manager=*/&device_manager,
-          /*batch_size=*/absl::GetFlag(FLAGS_az_batch_size),
-          /*threads=*/absl::GetFlag(FLAGS_az_threads),
-          /*cache_size=*/absl::GetFlag(FLAGS_az_cache_size),
-          /*cache_shards=*/absl::GetFlag(FLAGS_az_cache_shards));
-  auto evaluator =
-      std::make_shared<open_spiel::algorithms::RandomRolloutEvaluator>(
-          absl::GetFlag(FLAGS_rollout_count), Seed());
+  const int checkpoint1 = absl::GetFlag(FLAGS_az_checkpoint);
+	const int requested_checkpoint2 = absl::GetFlag(FLAGS_az_checkpoint2);
+	const int checkpoint2 =
+			requested_checkpoint2 == -2 ? checkpoint1 : requested_checkpoint2;
 
-  std::vector<std::unique_ptr<open_spiel::Bot>> bots;
-  bots.push_back(
-      InitBot(absl::GetFlag(FLAGS_player1), *game, 0, evaluator, az_evaluator));
-  bots.push_back(
-      InitBot(absl::GetFlag(FLAGS_player2), *game, 1, evaluator, az_evaluator));
+	open_spiel::algorithms::torch_az::DeviceManager manager1;
+	open_spiel::algorithms::torch_az::DeviceManager manager2;
+	auto make_az_evaluator = [&](open_spiel::algorithms::torch_az::DeviceManager& manager,
+															 int checkpoint) {
+		manager.AddDevice(open_spiel::algorithms::torch_az::VPNetModel(
+				*game, absl::GetFlag(FLAGS_az_path),
+				absl::GetFlag(FLAGS_az_graph_def), "/cpu:0"));
+
+		manager.Get(0, 0)->LoadCheckpoint(checkpoint);
+
+		return std::make_shared<
+				open_spiel::algorithms::torch_az::VPNetEvaluator>(
+				&manager,
+				absl::GetFlag(FLAGS_az_batch_size),
+				absl::GetFlag(FLAGS_az_threads),
+				absl::GetFlag(FLAGS_az_cache_size),
+				absl::GetFlag(FLAGS_az_cache_shards));
+	};
+
+	auto az_evaluator1 = make_az_evaluator(manager1, checkpoint1);
+	auto az_evaluator2 = make_az_evaluator(manager2, checkpoint2);
+
+	auto evaluator =
+			std::make_shared<open_spiel::algorithms::RandomRolloutEvaluator>(
+					absl::GetFlag(FLAGS_rollout_count), Seed());
+
+	std::vector<std::unique_ptr<open_spiel::Bot>> bots;
+	bots.push_back(InitBot(absl::GetFlag(FLAGS_player1), *game, 0,
+												 evaluator, az_evaluator1));
+	bots.push_back(InitBot(absl::GetFlag(FLAGS_player2), *game, 1,
+												 evaluator, az_evaluator2));
 
   std::vector<std::string> initial_actions;
   for (int i = 1; i < positional_args.size(); ++i) {
@@ -238,11 +256,21 @@ int main(int argc, char **argv) {
     }
   }
 
+	auto player_label = [](const std::string& player, int checkpoint) {
+    return player == "az"
+             ? absl::StrCat("azcp", checkpoint)
+             : player;
+  };
+
+
   std::cerr << "Number of games played: " << num_games << std::endl;
   std::cerr << "Number of distinct games played: " << histories.size()
             << std::endl;
-  std::cerr << "Players: " << absl::GetFlag(FLAGS_player1) << ", "
-            << absl::GetFlag(FLAGS_player2) << std::endl;
+  std::cerr << "Players: "
+          << player_label(absl::GetFlag(FLAGS_player1), checkpoint1)
+          << ", "
+          << player_label(absl::GetFlag(FLAGS_player2), checkpoint2)
+          << std::endl;
   std::cerr << "Overall wins: " << absl::StrJoin(overall_wins, ", ")
             << std::endl;
   std::cerr << "Overall returns: " << absl::StrJoin(overall_returns, ", ")
