@@ -1,0 +1,20 @@
+#build scripts
+open_spiel/scripts/build_and_run_tests.sh 
+open_spiel/scripts/build_and_run_tests.sh --build_only=true
+ 
+
+# run this after changing a bazel
+open_spiel/scripts/generate_cmake.sh
+
+
+# test the az against random
+
+build/algorithms/alpha_zero_torch/alpha_zero_torch_game_example \
+  --game="crazyhouse(chess960=true)" \
+  --az_path="$HOME/az_runs/crazyhouse960/d4w64" \
+  --az_checkpoint=100 \
+  --player1=az \
+  --player2=random \
+  --max_simulations=100 \
+  --num_games=100 \
+  --quiet
