@@ -652,8 +652,6 @@ CrazyhouseGame::CrazyhouseGame(const GameParameters& params)
   insanity_ = ParameterValue<int>("insanity");
   sticky_promotions_ = ParameterValue<bool>("sticky_promotions");
   king_of_hill_ = ParameterValue<bool>("king_of_hill");
-  // show_ep_square_ = ParameterValue<bool>("show_ep_square");
-  show_ep_square_ = true;
 }
 
 std::unique_ptr<State> CrazyhouseGame::DeserializeState(

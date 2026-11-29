@@ -14,10 +14,12 @@
 
 #include <array>
 #include <cstdio>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/flags/flag.h"
@@ -37,6 +39,7 @@ ABSL_FLAG(std::string, game, "tic_tac_toe", "The name of the game to play.");
 ABSL_FLAG(std::string, player1, "az", "Who controls player1.");
 ABSL_FLAG(std::string, player2, "random", "Who controls player2.");
 ABSL_FLAG(std::string, az_path, "", "Path to AZ experiment.");
+ABSL_FLAG(std::string, az_path2, "", "Path to AZ experiment player 2.");
 ABSL_FLAG(std::string, az_graph_def, "vpnet.pb",
           "AZ graph definition file name.");
 ABSL_FLAG(double, uct_c, 2, "UCT exploration constant.");
@@ -199,41 +202,46 @@ int main(int argc, char **argv) {
     open_spiel::SpielFatalError("One of the players must be AlphaZero.");
 
   const int checkpoint1 = absl::GetFlag(FLAGS_az_checkpoint);
-	const int requested_checkpoint2 = absl::GetFlag(FLAGS_az_checkpoint2);
-	const int checkpoint2 =
-			requested_checkpoint2 == -2 ? checkpoint1 : requested_checkpoint2;
+  const int requested_checkpoint2 = absl::GetFlag(FLAGS_az_checkpoint2);
+  const int checkpoint2 =
+      requested_checkpoint2 == -2 ? checkpoint1 : requested_checkpoint2;
+  const std::string az_path = absl::GetFlag(FLAGS_az_path);
+  const std::string az_path2 =
+    absl::GetFlag(FLAGS_az_path2).empty() ? az_path
+    : absl::GetFlag(FLAGS_az_path2);
 
-	open_spiel::algorithms::torch_az::DeviceManager manager1;
-	open_spiel::algorithms::torch_az::DeviceManager manager2;
-	auto make_az_evaluator = [&](open_spiel::algorithms::torch_az::DeviceManager& manager,
-															 int checkpoint) {
-		manager.AddDevice(open_spiel::algorithms::torch_az::VPNetModel(
-				*game, absl::GetFlag(FLAGS_az_path),
-				absl::GetFlag(FLAGS_az_graph_def), "/cpu:0"));
+  open_spiel::algorithms::torch_az::DeviceManager manager1;
+  open_spiel::algorithms::torch_az::DeviceManager manager2;
+  auto make_az_evaluator =
+    [&](open_spiel::algorithms::torch_az::DeviceManager& manager,
+                               int checkpoint, const std::string& path ) {
+    manager.AddDevice(open_spiel::algorithms::torch_az::VPNetModel(
+        *game, path,
+        absl::GetFlag(FLAGS_az_graph_def), "/cpu:0"));
 
-		manager.Get(0, 0)->LoadCheckpoint(checkpoint);
+    manager.Get(0, 0)->LoadCheckpoint(checkpoint);
 
-		return std::make_shared<
-				open_spiel::algorithms::torch_az::VPNetEvaluator>(
-				&manager,
-				absl::GetFlag(FLAGS_az_batch_size),
-				absl::GetFlag(FLAGS_az_threads),
-				absl::GetFlag(FLAGS_az_cache_size),
-				absl::GetFlag(FLAGS_az_cache_shards));
-	};
+    return std::make_shared<
+        open_spiel::algorithms::torch_az::VPNetEvaluator>(
+        &manager,
+        absl::GetFlag(FLAGS_az_batch_size),
+        absl::GetFlag(FLAGS_az_threads),
+        absl::GetFlag(FLAGS_az_cache_size),
+        absl::GetFlag(FLAGS_az_cache_shards));
+  };
 
-	auto az_evaluator1 = make_az_evaluator(manager1, checkpoint1);
-	auto az_evaluator2 = make_az_evaluator(manager2, checkpoint2);
+  auto az_evaluator1 = make_az_evaluator(manager1, checkpoint1, az_path);
+  auto az_evaluator2 = make_az_evaluator(manager2, checkpoint2, az_path2);
 
-	auto evaluator =
-			std::make_shared<open_spiel::algorithms::RandomRolloutEvaluator>(
-					absl::GetFlag(FLAGS_rollout_count), Seed());
+  auto evaluator =
+      std::make_shared<open_spiel::algorithms::RandomRolloutEvaluator>(
+          absl::GetFlag(FLAGS_rollout_count), Seed());
 
-	std::vector<std::unique_ptr<open_spiel::Bot>> bots;
-	bots.push_back(InitBot(absl::GetFlag(FLAGS_player1), *game, 0,
-												 evaluator, az_evaluator1));
-	bots.push_back(InitBot(absl::GetFlag(FLAGS_player2), *game, 1,
-												 evaluator, az_evaluator2));
+  std::vector<std::unique_ptr<open_spiel::Bot>> bots;
+  bots.push_back(InitBot(absl::GetFlag(FLAGS_player1), *game, 0,
+                         evaluator, az_evaluator1));
+  bots.push_back(InitBot(absl::GetFlag(FLAGS_player2), *game, 1,
+                         evaluator, az_evaluator2));
 
   std::vector<std::string> initial_actions;
   for (int i = 1; i < positional_args.size(); ++i) {
@@ -256,7 +264,7 @@ int main(int argc, char **argv) {
     }
   }
 
-	auto player_label = [](const std::string& player, int checkpoint) {
+  auto player_label = [](const std::string& player, int checkpoint) {
     return player == "az"
              ? absl::StrCat("azcp", checkpoint)
              : player;
