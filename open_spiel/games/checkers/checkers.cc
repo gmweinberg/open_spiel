@@ -201,7 +201,7 @@ CheckersState::CheckersState(std::shared_ptr<const Game> game, int rows,
   SPIEL_CHECK_LE(rows_, 99);     // Only supports 1 and 2 digit row numbers.
   SPIEL_CHECK_LE(columns_, 26);  // Only 26 letters to represent columns.
 
-  moves_without_capture_ = 0;
+  moves_without_progress_ = 0;
   board_ = std::vector<CellState>(rows_ * columns_, CellState::kEmpty);
   turn_history_info_ = {};
 
@@ -295,7 +295,11 @@ void CheckersState::DoApplyAction(Action action) {
 
   int end_row, end_column;
   multiple_jump_piece_ = kNoMultipleJumpsPossible;
-  moves_without_capture_++;
+  moves_without_progress_++;
+  CellState piece = BoardAt(checkers_action.row, checkers_action.column);
+  if (piece == CellState::kWhite || piece == CellState::kBlack) {
+        moves_without_progress_ = 0;
+  }
 
   switch (checkers_action.move_type) {
     case MoveType::kNormal:
@@ -334,7 +338,7 @@ void CheckersState::DoApplyAction(Action action) {
       bool piece_crowned =
           BoardAt(checkers_action.row, checkers_action.column) != end_state;
       SetBoard(checkers_action.row, checkers_action.column, CellState::kEmpty);
-      moves_without_capture_ = 0;
+      moves_without_progress_ = 0;
 
       // Check if multiple jump is possible for the piece that made the
       // last capture. If that is the case, then the current player gets
@@ -400,7 +404,7 @@ std::vector<Action> CheckersState::LegalActions() const {
     return actions;
   }
 
-  if (moves_without_capture_ >= kMaxMovesWithoutCapture) {
+  if (moves_without_progress_ >= kMaxMovesWithoutProgress) {
     return {};
   }
   std::vector<Action> move_list, capture_move_list;
@@ -536,7 +540,7 @@ bool CheckersState::IsTerminal() const { return LegalActions().empty(); }
 
 std::vector<double> CheckersState::Returns() const {
   if (outcome_ == kInvalidPlayer ||
-      moves_without_capture_ >= kMaxMovesWithoutCapture) {
+      moves_without_progress_ >= kMaxMovesWithoutProgress) {
     return {0., 0.};
   } else if (outcome_ == Player{0}) {
     return {1.0, -1.0};
@@ -597,7 +601,7 @@ CellState GetPieceStateFromTurnHistory(Player player, int piece_type) {
   return piece_type == PieceType::kMan ? PlayerToState(player)
                                        : CrownState(PlayerToState(player));
 }
-
+// TODO fix moves without progress
 void CheckersState::UndoAction(Player player, Action action) {
   CheckersAction move = SpielActionToCheckersAction(action);
   const TurnHistoryInfo& thi = turn_history_info_.back();

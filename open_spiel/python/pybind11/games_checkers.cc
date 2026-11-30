@@ -35,6 +35,7 @@ void open_spiel::init_pyspiel_games_checkers(py::module& m) {
 
   py::classh<CheckersState, State>(m, "CheckersState")
 		  .def("to_custom_board", &CheckersState::ToCustomBoard)
+		  .def("get_moves_without_progress", &CheckersState::GetMovesWithoutProgress)
 		  .def("to_action", &CheckersState::StringToAction)
 			      // Pickle support
       .def(py::pickle(

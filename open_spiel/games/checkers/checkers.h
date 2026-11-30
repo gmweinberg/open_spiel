@@ -59,7 +59,7 @@ constexpr int kNumPlayers = 2;
 constexpr int kDefaultRows = 8;
 constexpr int kDefaultColumns = 8;
 constexpr bool kDefaultThreeMoveBallot = false;
-constexpr int kMaxMovesWithoutCapture = 40;
+constexpr int kMaxMovesWithoutProgress = 80;
 // Empty, White, WhiteKing, Black and BlackKing.
 constexpr int kCellStates = 5;
 constexpr int kNoMultipleJumpsPossible = -1;
@@ -157,6 +157,7 @@ class CheckersState : public State {
   int GetRow() const { return rows_; }
   int GetCollumn() const { return columns_; }
   int GetCellState() const { return kCellStates; }
+	int GetMovesWithoutProgress() const { return moves_without_progress_; }
 
  protected:
   void DoApplyAction(Action action) override;
@@ -169,7 +170,7 @@ class CheckersState : public State {
   int multiple_jump_piece_ = kNoMultipleJumpsPossible;
   int rows_;
   int columns_;
-  int moves_without_capture_;
+  int moves_without_progress_;
 	bool set_custom_ = false;
   std::vector<CellState> board_;
   std::vector<TurnHistoryInfo> turn_history_info_;  // Info needed for Undo.
