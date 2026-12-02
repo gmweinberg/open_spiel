@@ -66,7 +66,7 @@ const GameType kGameType{/*short_name=*/"checkers",
                          {{"egocentric", GameParameter(kDefaultEgocentric)},
                           {"rows", GameParameter(kDefaultRows)},
                           {"columns", GameParameter(kDefaultColumns)},
-								{"three_move_ballot", GameParameter(kDefaultThreeMoveBallot)}}
+                {"three_move_ballot", GameParameter(kDefaultThreeMoveBallot)}}
 };
 
 std::shared_ptr<const Game> Factory(const GameParameters& params) {
@@ -174,6 +174,14 @@ std::string ColumnLabel(int column) {
   label += static_cast<char>('a' + column);
   return label;
 }
+uint64_t ZobristKey(uint64_t index) {
+  // SplitMix64, using a fixed seed for reproducibility.
+  uint64_t x = index + 0x9e3779b97f4a7c15ULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+
 }  // namespace
 
 std::ostream& operator<<(std::ostream& stream, const CellState& state) {
@@ -216,10 +224,15 @@ CheckersState::CheckersState(std::shared_ptr<const Game> game, int rows,
       }
     }
   }
+  initial_board_string_ = ToCustomBoard();
+  const auto hash = ZobristHash();
+  position_hash_history_.clear();
+  position_hash_history_.push_back(hash);
+
 }
 
 Player CheckersState::CurrentPlayer() const {
-	if (IsTerminal()) return kTerminalPlayerId;
+  if (IsTerminal()) return kTerminalPlayerId;
   if (ParentGame()->Is3MoveBallot() && move_number_ == 0 && !set_custom_) {
     return kChancePlayerId;
   }
@@ -239,13 +252,13 @@ CellState CheckersState::CrownStateIfLastRowReached(int row, CellState state) {
 std::string CheckersState::ToCustomBoard() const {
   std::string result;
   result.reserve(1 + rows_ * columns_);
-	if (ParentGame()->Is3MoveBallot() && move_number_ == 0 && !set_custom_) {
-		result.push_back('2'); // indicate chance node
-	} else {
-		result.push_back('0' + current_player_);
-	}
+  if (ParentGame()->Is3MoveBallot() && move_number_ == 0 && !set_custom_) {
+    result.push_back('2');  // indicate chance node
+  } else {
+    result.push_back('0' + current_player_);
+  }
 
-	for (CellState cell : board_) {
+  for (CellState cell : board_) {
     result += StateToString(cell);
   }
 
@@ -267,7 +280,17 @@ void CheckersState::SetCustomBoard(const std::string& board_string) {
       SetBoard(row, column, state);
     }
   }
-	set_custom_ = true;
+  set_custom_ = true;
+  initial_board_string_ = board_string;
+  moves_without_progress_ = 0;
+  multiple_jump_piece_ = kNoMultipleJumpsPossible;
+  history_.clear();
+  turn_history_info_.clear();
+  move_number_ = 0;
+  outcome_ = kInvalidPlayer;
+  const auto hash = ZobristHash();
+  position_hash_history_.clear();
+  position_hash_history_.push_back(hash);
 }
 
 CheckersAction CheckersState::SpielActionToCheckersAction(Action action) const {
@@ -284,22 +307,34 @@ Action CheckersState::CheckersActionToSpielAction(CheckersAction move) const {
 }
 
 void CheckersState::DoApplyAction(Action action) {
-	if (IsChanceNode()) {
-		SPIEL_CHECK_TRUE(ParentGame()->Is3MoveBallot());
-		std::string start_position = ParentGame()->ThreeMoveBallotLookup(action);
-		SetCustomBoard(start_position);
-		return;
-	}
+  uint64_t hash = position_hash_history_.back();
+  const int n = rows_ * columns_;
+
+  auto toggle_piece = [&](int row, int col, CellState piece) {
+    if (piece != CellState::kEmpty) {
+      int square = row * columns_ + col;
+      hash ^= ZobristKey(4 * square + static_cast<int>(piece) - 1);
+    }
+  };
+  if (IsChanceNode()) {
+    SPIEL_CHECK_TRUE(ParentGame()->Is3MoveBallot());
+    std::string start_position = ParentGame()->ThreeMoveBallotLookup(action);
+    SetCustomBoard(start_position);
+    return;
+  }
   CheckersAction checkers_action = SpielActionToCheckersAction(action);
   SPIEL_CHECK_TRUE(InBounds(checkers_action.row, checkers_action.column));
 
   int end_row, end_column;
+  int previous_moves_without_progress = moves_without_progress_;
+  int previous_multiple_jump_piece = multiple_jump_piece_;
   multiple_jump_piece_ = kNoMultipleJumpsPossible;
   moves_without_progress_++;
   CellState piece = BoardAt(checkers_action.row, checkers_action.column);
   if (piece == CellState::kWhite || piece == CellState::kBlack) {
         moves_without_progress_ = 0;
   }
+  toggle_piece(checkers_action.row, checkers_action.column, piece);
 
   switch (checkers_action.move_type) {
     case MoveType::kNormal:
@@ -310,7 +345,8 @@ void CheckersState::DoApplyAction(Action action) {
       SPIEL_CHECK_EQ(BoardAt(end_row, end_column), CellState::kEmpty);
       turn_history_info_.push_back(TurnHistoryInfo(
           action, current_player_, PieceType::kMan,
-          StateToPiece(BoardAt(checkers_action.row, checkers_action.column))));
+          StateToPiece(BoardAt(checkers_action.row, checkers_action.column)),
+          previous_moves_without_progress, previous_multiple_jump_piece));
       SetBoard(
           end_row, end_column,
           CrownStateIfLastRowReached(
@@ -329,9 +365,14 @@ void CheckersState::DoApplyAction(Action action) {
                                (checkers_action.column + end_column) / 2));
       turn_history_info_.push_back(TurnHistoryInfo(
           action, current_player_, captured_piece,
-          StateToPiece(BoardAt(checkers_action.row, checkers_action.column))));
-      SetBoard((checkers_action.row + end_row) / 2,
-               (checkers_action.column + end_column) / 2, CellState::kEmpty);
+          StateToPiece(BoardAt(checkers_action.row, checkers_action.column)),
+          previous_moves_without_progress, previous_multiple_jump_piece));
+      int captured_row = (checkers_action.row + end_row) / 2;
+      int captured_col = (checkers_action.column + end_column) / 2;
+
+      toggle_piece(captured_row, captured_col,
+        BoardAt(captured_row, captured_col));
+      SetBoard(captured_row, captured_col, CellState::kEmpty);
       CellState end_state = CrownStateIfLastRowReached(
           end_row, BoardAt(checkers_action.row, checkers_action.column));
       SetBoard(end_row, end_column, end_state);
@@ -357,10 +398,24 @@ void CheckersState::DoApplyAction(Action action) {
       }
       break;
   }
+	toggle_piece(end_row, end_column, BoardAt(end_row, end_column));
 
   if (multiple_jump_piece_ == kNoMultipleJumpsPossible) {
     current_player_ = 1 - current_player_;
   }
+  if (previous_multiple_jump_piece != kNoMultipleJumpsPossible) {
+    hash ^= ZobristKey(4 * n + 1 + previous_multiple_jump_piece);
+  }
+  if (multiple_jump_piece_ != kNoMultipleJumpsPossible) {
+    hash ^= ZobristKey(4 * n + 1 + multiple_jump_piece_);
+  }
+
+  if (current_player_ != turn_history_info_.back().player) {
+    hash ^= ZobristKey(4 * n);
+  }
+
+  SPIEL_CHECK_EQ(hash, ZobristHash());
+  position_hash_history_.push_back(hash);
 
   if (LegalActions().empty()) {
     outcome_ = 1 - current_player_;
@@ -370,7 +425,7 @@ void CheckersState::DoApplyAction(Action action) {
 std::string CheckersState::ActionToString(Player player,
                                           Action action_id) const {
   CheckersAction checkers_action = SpielActionToCheckersAction(action_id);
-	if (player == kChancePlayerId) {
+  if (player == kChancePlayerId) {
     return absl::StrCat("ballot_", action_id);
   }
   const int end_row =
@@ -396,6 +451,24 @@ Action CheckersState::StringToAction(const std::string& move) const {
   return kInvalidAction;
 }
 
+bool CheckersState::IsThreefoldRepetition() const {
+  const int n = position_hash_history_.size();
+  if (n < 3) return false;
+
+  const uint64_t hash = position_hash_history_.back();
+  int repetitions = 1;
+
+  const int start = std::max(0, n - 1 - moves_without_progress_);
+
+  for (int i = start; i < n - 1; ++i) {
+    if (position_hash_history_[i] == hash) {
+      if (++repetitions == 3) return true;
+    }
+  }
+  return false;
+}
+
+
 std::vector<Action> CheckersState::LegalActions() const {
   if (ParentGame()->Is3MoveBallot() &&
       move_number_ == 0 && !set_custom_) {
@@ -405,6 +478,9 @@ std::vector<Action> CheckersState::LegalActions() const {
   }
 
   if (moves_without_progress_ >= kMaxMovesWithoutProgress) {
+    return {};
+  }
+  if (IsThreefoldRepetition()) {
     return {};
   }
   std::vector<Action> move_list, capture_move_list;
@@ -601,8 +677,9 @@ CellState GetPieceStateFromTurnHistory(Player player, int piece_type) {
   return piece_type == PieceType::kMan ? PlayerToState(player)
                                        : CrownState(PlayerToState(player));
 }
-// TODO fix moves without progress
+
 void CheckersState::UndoAction(Player player, Action action) {
+  SPIEL_CHECK_FALSE(turn_history_info_.empty());
   CheckersAction move = SpielActionToCheckersAction(action);
   const TurnHistoryInfo& thi = turn_history_info_.back();
   SPIEL_CHECK_EQ(thi.player, player);
@@ -610,6 +687,8 @@ void CheckersState::UndoAction(Player player, Action action) {
   current_player_ = player;
   outcome_ = kInvalidPlayer;
   move_number_--;
+  moves_without_progress_ = thi.previous_moves_without_progress;
+  multiple_jump_piece_ = thi.previous_multiple_jump_piece;
 
   int end_row, end_column;
   CellState player_piece =
@@ -635,11 +714,12 @@ void CheckersState::UndoAction(Player player, Action action) {
   }
   turn_history_info_.pop_back();
   history_.pop_back();
+  position_hash_history_.pop_back();
 }
 
 ActionsAndProbs CheckersState::ChanceOutcomes() const {
   SPIEL_CHECK_TRUE(IsChanceNode());
-	const int n = ParentGame()->MaxChanceOutcomes();
+  const int n = ParentGame()->MaxChanceOutcomes();
   ActionsAndProbs outcomes;
   for (Action a = 0; a < n; ++a) {
     outcomes.emplace_back(a, 1.0 / n);
@@ -647,29 +727,55 @@ ActionsAndProbs CheckersState::ChanceOutcomes() const {
   return outcomes;
 }
 
+uint64_t CheckersState::ZobristHash() const {
+  uint64_t hash = 0;
+  const int n = rows_ * columns_;
+
+  for (int square = 0; square < n; ++square) {
+    CellState piece = board_[square];
+    if (piece == CellState::kEmpty) continue;
+
+    // CellState values are 1 through 4 for occupied squares.
+    uint64_t index = 4 * square + (static_cast<int>(piece) - 1);
+    hash ^= ZobristKey(index);
+  }
+
+  // Player to move.
+  if (current_player_ == 1) {
+    hash ^= ZobristKey(4 * n);
+  }
+
+  // Forced continuation of a multiple jump.
+  if (multiple_jump_piece_ != kNoMultipleJumpsPossible) {
+    hash ^= ZobristKey(4 * n + 1 + multiple_jump_piece_);
+  }
+
+  return hash;
+}
+
 CheckersGame::CheckersGame(const GameParameters& params)
     : Game(kGameType, params),
       egocentric_(ParameterValue<bool>("egocentric")),
       rows_(ParameterValue<int>("rows")),
       columns_(ParameterValue<int>("columns")),
-			three_move_ballot_(ParameterValue<bool>("three_move_ballot")) {
-				if (three_move_ballot_){
-					SPIEL_CHECK_EQ(rows_, 8);
-					SPIEL_CHECK_EQ(columns_, 8);
-					initial_positions_ = ThreeMoveBallotStartingPositions();
-				}
-			}
+      three_move_ballot_(ParameterValue<bool>("three_move_ballot")) {
+        if (three_move_ballot_) {
+          SPIEL_CHECK_EQ(rows_, 8);
+          SPIEL_CHECK_EQ(columns_, 8);
+          initial_positions_ = ThreeMoveBallotStartingPositions();
+        }
+      }
 
 int CheckersGame::NumDistinctActions() const {
   return rows_ * columns_ * kNumDirections * kNumMoveType;
 }
 
 int CheckersGame::MaxChanceOutcomes() const {
-	if (three_move_ballot_) {
-		return initial_positions_.size();
-	}
+  if (three_move_ballot_) {
+    return initial_positions_.size();
+  }
   return 0;
-}	
+}  
 
 }  // namespace checkers
 }  // namespace open_spiel

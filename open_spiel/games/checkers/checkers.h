@@ -37,7 +37,7 @@
 //                           is player-relative, starting with the observing
 //                           player's plane (default: false)
 
-
+#include <cstdint>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -107,12 +107,18 @@ struct TurnHistoryInfo {
   // set to kMan if not a capture move
   PieceType captured_piece_type;
   PieceType player_piece_type;
+  int previous_moves_without_progress;
+  int previous_multiple_jump_piece;
   TurnHistoryInfo(Action _action, Player _player,
-                  PieceType _captured_piece_type, PieceType _player_piece_type)
+                PieceType _captured_piece_type, PieceType _player_piece_type,
+                int _previous_moves_without_progress,
+                int _previous_multiple_jump_piece)
       : action(_action),
         player(_player),
         captured_piece_type(_captured_piece_type),
-        player_piece_type(_player_piece_type) {}
+        player_piece_type(_player_piece_type),
+        previous_moves_without_progress(_previous_moves_without_progress),
+        previous_multiple_jump_piece(_previous_multiple_jump_piece) {}
 };
 
 class CheckersGame;
@@ -122,7 +128,7 @@ class CheckersState : public State {
  public:
   explicit CheckersState(std::shared_ptr<const Game> game, int rows,
                          int columns);
-	Player CurrentPlayer() const override;
+  Player CurrentPlayer() const override;
   std::string ActionToString(Player player, Action action_id) const override;
   std::string ToString() const override;
   bool IsTerminal() const override;
@@ -135,7 +141,7 @@ class CheckersState : public State {
     return std::unique_ptr<State>(new CheckersState(*this));
   }
   void UndoAction(Player player, Action action) override;
-	ActionsAndProbs ChanceOutcomes() const override;
+  ActionsAndProbs ChanceOutcomes() const override;
   std::string ToCustomBoard() const;
   bool InBounds(int row, int column) const;
   void SetCustomBoard(const std::string& board_string);
@@ -148,16 +154,27 @@ class CheckersState : public State {
   CellState BoardAt(int row, int column) const {
     return board_[row * columns_ + column];
   }
-	const CheckersGame* ParentGame() const {
+  const CheckersGame* ParentGame() const {
     return down_cast<const CheckersGame*>(GetGame().get());
   }
+  bool IsThreefoldRepetition() const;
   std::vector<Action> LegalActions() const override;
-	Action StringToAction(const std::string& move) const;
+  Action StringToAction(const std::string& move) const;
+  uint64_t ZobristHash() const;
   int ObservationPlane(CellState state, Player player, bool egocentric) const;
-  int GetRow() const { return rows_; }
-  int GetCollumn() const { return columns_; }
+  int GetRows() const { return rows_; }
+  int GetColumns() const { return columns_; }
+
+  // Backward compatibility
+  int GetRow() const { return GetRows(); }
+  int GetCollumn() const { return GetColumns(); }
   int GetCellState() const { return kCellStates; }
-	int GetMovesWithoutProgress() const { return moves_without_progress_; }
+  int GetMovesWithoutProgress() const { return moves_without_progress_; }
+  int GetMultipleJumpPiece() const { return multiple_jump_piece_; }
+  uint64_t GetZobristHash() const { 
+    return position_hash_history_.empty() ? ZobristHash()
+			: position_hash_history_.back(); 
+  }
 
  protected:
   void DoApplyAction(Action action) override;
@@ -171,9 +188,11 @@ class CheckersState : public State {
   int rows_;
   int columns_;
   int moves_without_progress_;
-	bool set_custom_ = false;
+  bool set_custom_ = false;
+  std::string initial_board_string_;
   std::vector<CellState> board_;
   std::vector<TurnHistoryInfo> turn_history_info_;  // Info needed for Undo.
+  std::vector<uint64_t> position_hash_history_;
 };
 
 // Game object.
@@ -185,7 +204,7 @@ class CheckersGame : public Game {
     return absl::make_unique<CheckersState>(shared_from_this(), rows_,
                                             columns_);
   }
-	std::unique_ptr<State> NewInitialState(
+  std::unique_ptr<State> NewInitialState(
     const std::string& position) const override {
     auto state = NewInitialState();
     down_cast<CheckersState*>(state.get())->SetCustomBoard(position);
@@ -200,14 +219,14 @@ class CheckersGame : public Game {
   }
   // There is arbitrarily chosen number to ensure the game is finite.
   int MaxGameLength() const override { return 1000; }
-	int MaxChanceOutcomes() const override;  // for three_move_ballot
-	Action StringToAction(const std::string& move) const;
+  int MaxChanceOutcomes() const override;  // for three_move_ballot
+  Action StringToAction(const std::string& move) const;
 
   bool egocentric() const { return egocentric_; }
   int rows() const { return rows_; }
   int columns() const { return columns_; }
-	bool Is3MoveBallot() const { return three_move_ballot_; }
-	std::string ThreeMoveBallotLookup(int index) const {
+  bool Is3MoveBallot() const { return three_move_ballot_; }
+  std::string ThreeMoveBallotLookup(int index) const {
     SPIEL_CHECK_GE(index, 0);
     SPIEL_CHECK_LT(index, initial_positions_.size());
     return initial_positions_[index];
@@ -218,8 +237,8 @@ class CheckersGame : public Game {
   const bool egocentric_;
   const int rows_;
   const int columns_;
-	const bool three_move_ballot_;
-	std::vector<std::string> initial_positions_;
+  const bool three_move_ballot_;
+  std::vector<std::string> initial_positions_;
 };
 
 std::ostream& operator<<(std::ostream& stream, const CellState& state);

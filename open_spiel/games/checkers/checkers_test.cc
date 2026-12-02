@@ -182,6 +182,21 @@ void ThreeMoveBallotTest() {
   SPIEL_CHECK_FLOAT_EQ(total_probability, 1.0);
 }
 
+void UndoTest() {
+  auto game = LoadGame("checkers");
+  auto state = game->NewInitialState();
+	state->ApplyAction(state->StringToAction("c3d4"));
+	state->ApplyAction(state->StringToAction("b6a5"));
+	state->ApplyAction(state->StringToAction("b2c3"));
+	state->ApplyAction(state->StringToAction("h6g5"));
+	// take hash here, just before double jump
+	state->ApplyAction(state->StringToAction("f6d4"));
+  // middle
+	state->ApplyAction(state->StringToAction("d4b2"));
+	
+
+}
+
 }  // namespace
 }  // namespace checkers
 }  // namespace open_spiel
@@ -195,4 +210,5 @@ int main(int argc, char** argv) {
   open_spiel::checkers::MoveShouldEndAfterPieceCrownedTest();
   open_spiel::checkers::CustomInitial();
   open_spiel::checkers::ThreeMoveBallotTest();
+	open_spiel::checkers::UndoTest();
 }
