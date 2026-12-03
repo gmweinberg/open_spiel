@@ -37,6 +37,8 @@ void open_spiel::init_pyspiel_games_checkers(py::module& m) {
 		  .def("to_custom_board", &CheckersState::ToCustomBoard)
 		  .def("get_rows", &CheckersState::GetRows)
 		  .def("get_columns", &CheckersState::GetColumns)
+		  .def("pdn_to_action", &CheckersState::PDNToAction)
+		  .def("action_to_pdn", &CheckersState::ActionToPDN)
 		  .def("get_moves_without_progress", &CheckersState::GetMovesWithoutProgress)
 		  .def("get_multiple_jump_piece", &CheckersState::GetMultipleJumpPiece)
 		  .def("get_zobrist_hash", &CheckersState::GetZobristHash)

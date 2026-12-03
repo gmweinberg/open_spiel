@@ -184,17 +184,28 @@ void ThreeMoveBallotTest() {
 
 void UndoTest() {
   auto game = LoadGame("checkers");
-  auto state = game->NewInitialState();
-	state->ApplyAction(state->StringToAction("c3d4"));
-	state->ApplyAction(state->StringToAction("b6a5"));
-	state->ApplyAction(state->StringToAction("b2c3"));
-	state->ApplyAction(state->StringToAction("h6g5"));
-	// take hash here, just before double jump
-	state->ApplyAction(state->StringToAction("f6d4"));
+  auto base_state = game->NewInitialState();
+  CheckersState* state = static_cast<CheckersState*>(base_state.get());
+  state->ApplyAction(state->StringToAction("c3d4"));
+  state->ApplyAction(state->StringToAction("b6a5"));
+  state->ApplyAction(state->StringToAction("b2c3"));
+  state->ApplyAction(state->StringToAction("h6g5"));
+  state->ApplyAction(state->StringToAction("d4e5"));
+  // take hash here, just before double jump
+  auto player = state->CurrentPlayer();
+  auto hash = state->GetZobristHash();
+  auto jump1 = state->StringToAction("f6d4");
+  state->ApplyAction(jump1);
+  SPIEL_CHECK_EQ(state->GetZobristHash(), state->ZobristHash());
   // middle
-	state->ApplyAction(state->StringToAction("d4b2"));
-	
-
+  auto mjp = state->GetMultipleJumpPiece();
+  auto jump2 = state->StringToAction("d4b2");
+  state->ApplyAction(jump2);
+  SPIEL_CHECK_EQ(state->GetMultipleJumpPiece(), kNoMultipleJumpsPossible);
+  state->UndoAction(player, jump2);
+  SPIEL_CHECK_EQ(state->GetMultipleJumpPiece(), mjp);
+  state->UndoAction(player, jump1);
+  SPIEL_CHECK_EQ(state->GetZobristHash(), hash);
 }
 
 }  // namespace
@@ -210,5 +221,5 @@ int main(int argc, char** argv) {
   open_spiel::checkers::MoveShouldEndAfterPieceCrownedTest();
   open_spiel::checkers::CustomInitial();
   open_spiel::checkers::ThreeMoveBallotTest();
-	open_spiel::checkers::UndoTest();
+  open_spiel::checkers::UndoTest();
 }

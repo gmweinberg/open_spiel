@@ -398,7 +398,7 @@ void CheckersState::DoApplyAction(Action action) {
       }
       break;
   }
-	toggle_piece(end_row, end_column, BoardAt(end_row, end_column));
+  toggle_piece(end_row, end_column, BoardAt(end_row, end_column));
 
   if (multiple_jump_piece_ == kNoMultipleJumpsPossible) {
     current_player_ = 1 - current_player_;
@@ -442,9 +442,32 @@ std::string CheckersState::ActionToString(Player player,
   return action_string;
 }
 
+std::string CheckersState::ActionToPDN(Action action_id) const {
+  CheckersAction checkers_action = SpielActionToCheckersAction(action_id);
+  const int end_row =
+      checkers_action.row + kDirRowOffsets[checkers_action.direction] *
+                                (checkers_action.move_type + 1);
+  const int end_column =
+      checkers_action.column + kDirColumnOffsets[checkers_action.direction] *
+                                   (checkers_action.move_type + 1);
+  return absl::StrCat(PDNSquare(checkers_action.row, checkers_action.column),
+                    checkers_action.move_type == kCapture ? "x" : "-",
+                    PDNSquare(end_row, end_column));
+
+}
+
 Action CheckersState::StringToAction(const std::string& move) const {
   for (Action action : LegalActions()) {
     if (ActionToString(CurrentPlayer(), action) == move) {
+      return action;
+    }
+  }
+  return kInvalidAction;
+}
+
+Action CheckersState::PDNToAction(const std::string& pdn) const {
+  for (Action action : LegalActions()) {
+    if (ActionToPDN(action) == pdn) {
       return action;
     }
   }

@@ -129,7 +129,6 @@ class CheckersState : public State {
   explicit CheckersState(std::shared_ptr<const Game> game, int rows,
                          int columns);
   Player CurrentPlayer() const override;
-  std::string ActionToString(Player player, Action action_id) const override;
   std::string ToString() const override;
   bool IsTerminal() const override;
   std::vector<double> Returns() const override;
@@ -159,11 +158,17 @@ class CheckersState : public State {
   }
   bool IsThreefoldRepetition() const;
   std::vector<Action> LegalActions() const override;
+  std::string ActionToString(Player player, Action action_id) const override;
   Action StringToAction(const std::string& move) const;
+  std::string ActionToPDN(Action action_id) const;
+  Action PDNToAction(const std::string& pdn) const;
   uint64_t ZobristHash() const;
   int ObservationPlane(CellState state, Player player, bool egocentric) const;
   int GetRows() const { return rows_; }
   int GetColumns() const { return columns_; }
+  int PDNSquare(int row, int col) const {
+    return row * (columns_ / 2) + col / 2 + 1;
+  }
 
   // Backward compatibility
   int GetRow() const { return GetRows(); }
@@ -173,7 +178,7 @@ class CheckersState : public State {
   int GetMultipleJumpPiece() const { return multiple_jump_piece_; }
   uint64_t GetZobristHash() const { 
     return position_hash_history_.empty() ? ZobristHash()
-			: position_hash_history_.back(); 
+      : position_hash_history_.back(); 
   }
 
  protected:
