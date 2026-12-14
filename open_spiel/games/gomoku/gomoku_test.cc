@@ -84,6 +84,20 @@ void TestObservationTensor() {
   SPIEL_CHECK_EQ(obs[2 * num_cells], 1.0f);
 }
 
+void TestHandicap() {
+  std::shared_ptr<const Game> game =
+    LoadGame("gomoku(size=9,connect=5)");
+	std::string initial = "Wbbb" + std::string(78, '.');
+  std::unique_ptr<State> state = game->NewInitialState(initial);
+	const GomokuState* gomoku_state =
+          dynamic_cast<const GomokuState*>(state.get());
+	SPIEL_CHECK_TRUE(gomoku_state != nullptr);
+	std::string state_str = "W\nbbb......\n........."
+		"\n.........\n.........\n........."
+		"\n.........\n.........\n.........\n.........\n";
+	SPIEL_CHECK_EQ(gomoku_state->ToString(), state_str);
+}
+
 }  // namespace
 }  // namespace gomoku
 }  // namespace open_spiel
@@ -92,4 +106,5 @@ int main(int argc, char** argv) {
   open_spiel::gomoku::BasicGomokuTests();
   open_spiel::gomoku::TestMoveToActionLoop();
   open_spiel::gomoku::TestObservationTensor();
+	open_spiel::gomoku::TestHandicap();
 }

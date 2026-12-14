@@ -148,10 +148,12 @@ class GomokuGame : public Game {
   explicit GomokuGame(const GameParameters& params);
   int NumDistinctActions() const override;
   std::unique_ptr<State> NewInitialState() const override {
-    return std::unique_ptr<State>(new GomokuState(shared_from_this()));
+    return std::make_unique<GomokuState>(shared_from_this());
   }
-  std::unique_ptr<State> NewInitialState(const nlohmann::json& json) const {
-    return std::unique_ptr<State>(new GomokuState(shared_from_this(), json));
+
+  std::unique_ptr<State> NewInitialState(
+    const std::string& state_str) const override {
+   return std::make_unique<GomokuState>(shared_from_this(), state_str);
   }
   int NumPlayers() const override { return kNumPlayers; }
   double MinUtility() const override { return -1; }

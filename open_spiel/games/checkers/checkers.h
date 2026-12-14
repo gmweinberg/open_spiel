@@ -176,6 +176,7 @@ class CheckersState : public State {
   int GetCellState() const { return kCellStates; }
   int GetMovesWithoutProgress() const { return moves_without_progress_; }
   int GetMultipleJumpPiece() const { return multiple_jump_piece_; }
+	std::string GetInitialBoardString() const { initial_board_string_; }
   uint64_t GetZobristHash() const { 
     return position_hash_history_.empty() ? ZobristHash()
       : position_hash_history_.back(); 

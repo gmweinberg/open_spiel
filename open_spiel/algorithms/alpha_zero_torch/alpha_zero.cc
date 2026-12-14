@@ -109,8 +109,10 @@ struct Trajectory {
 Trajectory PlayGame(Logger* logger, int game_num, const open_spiel::Game& game,
                     std::vector<std::unique_ptr<MCTSBot>>* bots,
                     std::mt19937* rng, double temperature, int temperature_drop,
-                    double cutoff_value, bool verbose = false) {
-  std::unique_ptr<open_spiel::State> state = game.NewInitialState();
+                    double cutoff_value, bool verbose = false,
+										const std::string& initial_state = "") {
+	std::unique_ptr<open_spiel::State> state = 
+		initial_state.empty() ? game.NewInitialState() : game.NewInitialState(initial_state);
   std::vector<std::string> history;
   Trajectory trajectory;
 
@@ -184,7 +186,8 @@ std::unique_ptr<MCTSBot> InitAZBot(const AlphaZeroConfig& config,
 // An actor thread runner that generates games and returns trajectories.
 void actor(const open_spiel::Game& game, const AlphaZeroConfig& config, int num,
            ThreadedQueue<Trajectory>* trajectory_queue,
-           std::shared_ptr<VPNetEvaluator> vp_eval, StopToken* stop) {
+           std::shared_ptr<VPNetEvaluator> vp_eval, StopToken* stop, 
+					 const std::vector<std::string>& initial_states) {
   std::unique_ptr<Logger> logger;
   if (num < 20) {  // Limit the number of open files.
     logger.reset(new FileLogger(config.path, absl::StrCat("actor-", num)));
@@ -202,10 +205,18 @@ void actor(const open_spiel::Game& game, const AlphaZeroConfig& config, int num,
     double cutoff =
         (dist(rng) < config.cutoff_probability ? config.cutoff_value
                                                : game.MaxUtility() + 1);
+    std::string initial_state;
+    if (!initial_states.empty() &&
+        dist(rng) < config.initial_state_probability) {
+      std::uniform_int_distribution<size_t> select(
+          0, initial_states.size() - 1);
+      initial_state = initial_states[select(rng)];
+    }
     if (!trajectory_queue->Push(
-            PlayGame(logger.get(), game_num, game, &bots, &rng,
-                     config.temperature, config.temperature_drop, cutoff),
-            absl::Seconds(10))) {
+        PlayGame(logger.get(), game_num, game, &bots, &rng,
+        config.temperature, config.temperature_drop, cutoff,
+        /*verbose=*/false, initial_state),
+				absl::Seconds(10))) {
       logger->Print("Failed to push a trajectory after 10 seconds.");
     }
   }
@@ -602,13 +613,33 @@ bool AlphaZero(AlphaZeroConfig config, StopToken* stop, bool resuming) {
                                              config.replay_buffer_reuse);
 
   EvalResults eval_results(config.eval_levels, config.evaluation_window);
+  std::vector<std::string> initial_states;
+	if (!config.initial_states_file.empty()) {
+		std::ifstream file(config.initial_states_file);
+		SPIEL_CHECK_TRUE(file.is_open());
 
-  std::vector<Thread> actors;
-  actors.reserve(config.actors);
-  for (int i = 0; i < config.actors; ++i) {
-    actors.emplace_back(
-        [&, i]() { actor(*game, config, i, &trajectory_queue, eval, stop); });
-  }
+		std::string line;
+		while (std::getline(file, line)) {
+			if (!line.empty()) {
+				initial_states.push_back(line);
+			}
+		}
+		SPIEL_CHECK_FALSE(initial_states.empty());
+		for (const auto& initial : initial_states) {
+			auto state = game->NewInitialState(initial);
+			SPIEL_CHECK_FALSE(state->IsTerminal());
+		}
+	}
+
+	std::vector<Thread> actors;
+	actors.reserve(config.actors);
+	for (int i = 0; i < config.actors; ++i) {
+		actors.emplace_back([&, i]() {
+			actor(*game, config, i, &trajectory_queue, eval, stop,
+						initial_states);
+		});
+	}
+
   std::vector<Thread> evaluators;
   evaluators.reserve(config.evaluators);
   for (int i = 0; i < config.evaluators; ++i) {

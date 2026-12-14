@@ -14,6 +14,7 @@
 
 #include <signal.h>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -40,7 +41,7 @@ ABSL_FLAG(double, temperature, 1,
           "Temperature for final move selection for early moves in training.");
 ABSL_FLAG(double, temperature_drop, 10,  // Smaller than AZ due to short games.
           "Drop the temperature to 0 after this many moves.");
-ABSL_FLAG(double, cutoff_probability, 0.8,
+ABSL_FLAG(double, cutoff_probability, 0.0,
           ("Cut off rollouts early when above the cutoff value with this "
            "probability."));
 ABSL_FLAG(double, cutoff_value, 0.95,
@@ -131,6 +132,14 @@ int main(int argc, char** argv) {
 
     config.game = absl::GetFlag(FLAGS_game);
     config.path = absl::GetFlag(FLAGS_path);
+    if (std::filesystem::exists(
+            std::filesystem::path(config.path) / "config.json")) {
+      open_spiel::SpielFatalError(
+          "Training directory already contains a config.json: " +
+          config.path +
+          ". Specify the config.json as a positional argument to resume "
+          "training, or use a different output directory.");
+    }
     config.graph_def = absl::GetFlag(FLAGS_graph_def);
     config.nn_model = absl::GetFlag(FLAGS_nn_model);
     config.nn_width = absl::GetFlag(FLAGS_nn_width);

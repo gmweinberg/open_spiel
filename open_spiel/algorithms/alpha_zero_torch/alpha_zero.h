@@ -62,6 +62,9 @@ struct AlphaZeroConfig {
   int eval_levels;
   int max_steps;
 
+	std::string initial_states_file = "";
+  double initial_state_probability = 1.0;
+
   json::Object ToJson() const {
     return json::Object({
         {"game", game},
@@ -94,6 +97,8 @@ struct AlphaZeroConfig {
         {"evaluators", evaluators},
         {"eval_levels", eval_levels},
         {"max_steps", max_steps},
+        {"initial_states_file", initial_states_file},
+        {"initial_state_probability", initial_state_probability},
     });
   }
 
@@ -128,6 +133,15 @@ struct AlphaZeroConfig {
     evaluators = config_json.at("evaluators").GetInt();
     eval_levels = config_json.at("eval_levels").GetInt();
     max_steps = config_json.at("max_steps").GetInt();
+		initial_states_file =
+        config_json.count("initial_states_file")
+            ? config_json.at("initial_states_file").GetString()
+            : "";
+
+    initial_state_probability =
+        config_json.count("initial_state_probability")
+            ? config_json.at("initial_state_probability").GetDouble()
+            : 1.0;
   }
 };
 

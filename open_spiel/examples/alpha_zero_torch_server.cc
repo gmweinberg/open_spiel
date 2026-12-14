@@ -1,7 +1,9 @@
 
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +21,7 @@ ABSL_FLAG(std::string, az_graph_def, "vpnet.pb", "Model definition");
 ABSL_FLAG(int, az_checkpoint, -1, "Checkpoint");
 ABSL_FLAG(int, max_simulations, 100, "MCTS simulations");
 ABSL_FLAG(double, uct_c, 2.0, "PUCT exploration constant");
+ABSL_FLAG(bool, solve, true, "Whether to use MCTS-Solver.");
 
 namespace az = open_spiel::algorithms::torch_az;
 
@@ -55,6 +58,48 @@ class MixedEvaluator : public open_spiel::algorithms::Evaluator {
   double epsilon_;
 };
 
+
+std::unique_ptr<open_spiel::State> MakeState(
+    const open_spiel::Game& game, const std::string& request) {
+  const size_t separator = request.find('|');
+
+  // Backward compatibility: a plain board string.
+  if (separator == std::string::npos) {
+    return request.empty() ? game.NewInitialState()
+                           : game.NewInitialState(request);
+  }
+
+  const std::string initial = request.substr(0, separator);
+  const std::string actions = request.substr(separator + 1);
+
+  auto state = initial.empty() ? game.NewInitialState()
+                               : game.NewInitialState(initial);
+
+  std::istringstream stream(actions);
+  std::string token;
+
+  while (std::getline(stream, token, ',')) {
+    if (token.empty()) continue;
+
+    size_t consumed = 0;
+    int action = std::stoi(token, &consumed);
+    if (consumed != token.size()) {
+      throw std::invalid_argument("Invalid action: " + token);
+    }
+
+    const auto legal = state->LegalActions();
+    if (std::find(legal.begin(), legal.end(), action) ==
+        legal.end()) {
+      throw std::invalid_argument("Illegal replay action: " + token);
+    }
+
+    state->ApplyAction(action);
+  }
+
+  return state;
+}
+
+
 int main(int argc, char** argv) {
   absl::ParseCommandLine(argc, argv);
 	bool show_child_visits = false;
@@ -84,18 +129,29 @@ int main(int argc, char** argv) {
       absl::GetFlag(FLAGS_uct_c),
       absl::GetFlag(FLAGS_max_simulations),
       /*max_memory_mb=*/1024,
-      /*solve=*/false,
+      /*solve=*/absl::GetFlag(FLAGS_solve),
       /*seed=*/0,
       /*verbose=*/false,
       open_spiel::algorithms::ChildSelectionPolicy::PUCT,
       /*dirichlet_alpha=*/0,
       /*dirichlet_epsilon=*/0,
       /*dont_return_chance_node=*/true);
-	std::string fen;
 
-	while (std::getline(std::cin, fen)) {
-		  auto state = fen.empty() ? game->NewInitialState()
-          : game->NewInitialState(fen);
+  std::string request;
+
+  while (std::getline(std::cin, request)) {
+			std::unique_ptr<open_spiel::State> state;
+
+			try {
+				state = MakeState(*game, request);
+			} catch (const std::exception& e) {
+				std::cerr << "Invalid position request: "
+									<< e.what() << std::endl;
+				std::cout << "{\"error\":\"invalid position request\"}"
+									<< std::endl;
+				continue;
+			}
+
 
 			if (state->IsTerminal() || state->IsChanceNode()) {
 					std::cout << "{\"error\":\"invalid position\"}"
@@ -121,16 +177,11 @@ int main(int argc, char** argv) {
 			const auto& best = root->BestChild();
 
 			// Return the evaluations and selected action.
-
-			double search_value =
-					best.explore_count
-							? best.total_reward / best.explore_count
-							: 0.0;
-
-    // Crazyhouse player 1 is White.
-    if (state->CurrentPlayer() == 0) {
-      search_value = -search_value;
-    }
+      double search_value = !root->outcome.empty() ? 
+				root->outcome[state->CurrentPlayer()]
+						: best.explore_count
+								? best.total_reward / best.explore_count
+								: 0.0;
 
 		std::vector<const open_spiel::algorithms::SearchNode*> children;
 
@@ -149,37 +200,43 @@ int main(int argc, char** argv) {
 
     std::cout
         << "{\"action\":" << best.action
-        << ",\"raw_value\":" << raw[1]
+        << ",\"raw_value\":" << raw[state->CurrentPlayer()]
         << ",\"search_value\":" << search_value
+        << ",\"visited_children\":" << visited_children
         << ",\"visits\":" << best.explore_count;
-		if (!show_child_visits) {
-			std::cout  << "}" << std::endl;
-		}
 
-		if (show_child_visits) {
-
+    if (show_child_visits) {
       std::cout << ",\"children\":[";
 
-			bool first = true;
+      bool first = true;
 
-			for (const auto* child : children) {
-				if (!first) std::cout << ",";
-				first = false;
+      for (const auto* child : children) {
+        if (!first) std::cout << ",";
+        first = false;
 
-				double q = child->explore_count
-						? child->total_reward / child->explore_count
-						: 0.0;
+        double q = child->explore_count
+            ? child->total_reward / child->explore_count
+            : 0.0;
 
-				std::cout
-						<< "{\"action\":" << child->action
-						<< ",\"prior\":" << child->prior
-						<< ",\"visits\":" << child->explore_count
-						<< ",\"q\":" << q
-						<< "}";
-				}
+        std::cout
+            << "{\"action\":" << child->action
+            << ",\"prior\":" << child->prior
+            << ",\"visits\":" << child->explore_count
+            << ",\"q\":" << q
+            << ",\"outcome\":[";
 
-				std::cout << "]}" << std::endl;
-		}
+        for (size_t i = 0; i < child->outcome.size(); ++i) {
+          if (i > 0) std::cout << ",";
+          std::cout << child->outcome[i];
+        }
+
+        std::cout << "]}";
+      }
+
+      std::cout << "]";
+    }
+
+    std::cout << "}" << std::endl;
   }
 }
 

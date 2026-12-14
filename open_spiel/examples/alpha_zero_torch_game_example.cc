@@ -59,6 +59,8 @@ ABSL_FLAG(bool, solve, true, "Whether to use MCTS-Solver.");
 ABSL_FLAG(uint_fast32_t, seed, 0, "Seed for MCTS.");
 ABSL_FLAG(bool, verbose, false, "Show the MCTS stats of possible moves.");
 ABSL_FLAG(bool, quiet, false, "Show the MCTS stats of possible moves.");
+ABSL_FLAG(int, random, 0,
+          "Number of initial moves to play uniformly at random.");
 
 uint_fast32_t Seed() {
   uint_fast32_t seed = absl::GetFlag(FLAGS_seed);
@@ -135,6 +137,7 @@ PlayGame(const open_spiel::Game &game,
       std::cerr << "Next state:\n" << state->ToString() << std::endl;
     }
   }
+  int random_moves = absl::GetFlag(FLAGS_random);
 
   while (!state->IsTerminal()) {
     open_spiel::Player player = state->CurrentPlayer();
@@ -144,7 +147,13 @@ PlayGame(const open_spiel::Game &game,
       // Chance node; sample one according to underlying distribution.
       open_spiel::ActionsAndProbs outcomes = state->ChanceOutcomes();
       action = open_spiel::SampleAction(outcomes, rng).first;
-    } else {
+    } else if (random_moves > 0) {
+      auto legal_actions = state->LegalActions();
+			std::uniform_int_distribution<int> dist(
+					0, legal_actions.size() - 1);
+			action = legal_actions[dist(rng)];
+			--random_moves;
+		} else {
       // The state must be a decision node, ask the right bot to make its
       // action.
       action = bots[player]->Step(*state);
